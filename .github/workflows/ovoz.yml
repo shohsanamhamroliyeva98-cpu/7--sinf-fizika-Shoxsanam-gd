@@ -1,0 +1,98 @@
+# O'zbekcha neyron ovozli MP3 fayllarni avtomatik tayyorlaydi (YAF Voice, «Tinglash» tugmasi uchun).
+# Manba: D.J. Meliqo'ziyev, ILIMZIYO (CC BY-SA 4.0); 7-sinf Fizika sayti uchun moslashtirildi.
+# Sahifalar yoki ovoz mantiqi o'zgarganda ishga tushadi: faqat yangi/o'zgargan xatboshilar ovozlanadi.
+# Qo'lda: Actions → "Ovoz (UZ/RU/EN MP3)" → Run workflow (til va ovozni tanlash mumkin).
+#
+# SOZLASH (loyihaga qarab o'zgartiring):
+#   SITE_DIR  — brauzerga beriladigan tayyor sayt papkasi (statik sayt bo'lsa ".", yig'iladigan bo'lsa "dist", "build", "_site"...)
+#   AUDIO_ROOT — MP3 lar saqlanadigan papka REPOZITORIYDA; har til uchun <AUDIO_ROOT>/<til>/ (sayt ildizida "audio/<til>/" bo'lib chiqishi shart).
+#   BUILD_CMD — sayt yig'iladigan bo'lsa yig'ish buyrug'i (statik sayt uchun bo'sh qoldiring).
+name: Ovoz (UZ MP3)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'audio/**'
+      - 'public/audio/**'
+      - 'static/audio/**'
+      - '**/*.mp3'
+  workflow_dispatch:
+    inputs:
+      langs:
+        description: "Tillar (bo'sh joy bilan): uz ru en"
+        default: "uz"
+      voice_uz:
+        description: "UZ ovoz: uz-UZ-SardorNeural yoki uz-UZ-MadinaNeural"
+        default: "uz-UZ-SardorNeural"
+      voice_ru:
+        description: "RU ovoz: ru-RU-DmitryNeural yoki ru-RU-SvetlanaNeural"
+        default: "ru-RU-DmitryNeural"
+      voice_en:
+        description: "EN ovoz: en-US-GuyNeural, en-US-JennyNeural, en-GB-RyanNeural, en-GB-SoniaNeural"
+        default: "en-US-GuyNeural"
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: ovoz
+  cancel-in-progress: false
+
+env:
+  SITE_DIR: "."
+  AUDIO_ROOT: "audio"
+  BUILD_CMD: ""
+
+jobs:
+  tts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      LANGS: ${{ github.event.inputs.langs || 'uz' }}
+      VOICE_uz: ${{ github.event.inputs.voice_uz || 'uz-UZ-SardorNeural' }}
+      VOICE_ru: ${{ github.event.inputs.voice_ru || 'ru-RU-DmitryNeural' }}
+      VOICE_en: ${{ github.event.inputs.voice_en || 'en-US-GuyNeural' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Kutubxonalar
+        run: |
+          pip install "edge-tts>=7" playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Saytni yig'ish (kerak bo'lsa)
+        if: env.BUILD_CMD != ''
+        run: ${{ env.BUILD_CMD }}
+
+      - name: Har bir til uchun matn yig'ish, MP3 yaratish va saqlash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for L in $LANGS; do
+            D="$AUDIO_ROOT/$L"; V="VOICE_$L"; export TTS_VOICE="${!V}"
+            [ "$L" = uz ] && export TTS_RATE="-4%" || export TTS_RATE="+0%"
+            mkdir -p "$D"
+            python tools/tts_extract.py "$SITE_DIR" "$D/texts.json" --lang "$L"
+            # ovoz almashtirilgan bo'lsa shu tilning eski MP3 lari qayta yaratiladi
+            if [ -f "$D/manifest.json" ] && ! grep -q "\"voice\":\"$TTS_VOICE\"" "$D/manifest.json"; then
+              echo "$L: ovoz almashtirildi — barcha MP3 qayta yaratiladi"; rm -f "$D"/*.mp3
+            fi
+            python tools/tts_generate.py "$D"
+            # har til alohida saqlanadi: vaqt tugasa ham tayyor tillar yo'qolmaydi
+            git add -A "$D"
+            if git diff --cached --quiet; then echo "$L: o'zgarish yo'q"; continue; fi
+            git commit -m "Ovoz: $L MP3 fayllar yangilandi"
+            for i in 1 2 3; do git pull --rebase -X theirs origin main && git push && break; sleep 5; done
+          done
+
+      - name: GitHub Pages ni yangilash (Pages "branch" rejimida bo'lsa)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
