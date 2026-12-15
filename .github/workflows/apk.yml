@@ -1,0 +1,68 @@
+# Saytni Android ilova (APK) qilib yig'adi va "Releases" bo'limiga joylaydi.
+# Ilova saytni o'z ichida saqlaydi (internetsiz ochiladi); "Tinglash" MP3 lari va PhET/YouTube uchun internet kerak.
+name: Android ilova (APK)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'js/**'
+      - 'android/**'
+      - '.github/workflows/apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Sayt fayllarini ilovaga qo'shish
+        run: |
+          A=android/app/src/main/assets
+          rm -rf "$A" && mkdir -p "$A"
+          cp index.html "$A"/
+          cp -r js "$A"/
+          ls -la "$A"
+
+      # Imzo kaliti omborga qo'yilmaydi: GitHub keshida saqlanadi (yangilanish eski ilova ustidan o'rnatilishi uchun)
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: fizika7-imzo-kaliti
+
+      - name: APK yig'ish
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Releases ga joylash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk 7-sinf-fizika.apk
+          gh release delete ilova -y --cleanup-tag || true
+          gh release create ilova 7-sinf-fizika.apk --title "7-sinf Fizika — Android ilova (1.${{ github.run_number }})" --notes "Telefonga o'rnatish: 7-sinf-fizika.apk faylini yuklab oling va oching. «Noma'lum manbalardan o'rnatish»ga ruxsat so'ralsa, ruxsat bering."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 7-sinf-fizika-apk
+          path: 7-sinf-fizika.apk

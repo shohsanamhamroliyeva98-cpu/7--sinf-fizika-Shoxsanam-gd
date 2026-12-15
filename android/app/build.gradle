@@ -1,0 +1,17 @@
+plugins { id 'com.android.application' }
+android {
+    namespace = 'uz.fizika7.app'
+    compileSdk = 34
+    defaultConfig {
+        applicationId = 'uz.fizika7.shohsanam'
+        minSdk = 21
+        targetSdk = 34
+        versionCode = Integer.parseInt(System.getenv('VERSION_CODE') ?: '1')
+        versionName = '1.' + (System.getenv('VERSION_CODE') ?: '0')
+    }
+    buildTypes {
+        debug { minifyEnabled false }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
